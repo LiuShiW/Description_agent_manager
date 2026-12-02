@@ -99,6 +99,7 @@ class ProjectMemory:
     def _retrieve_sections(self, long_docs: dict[str, str],
                            fields: list[str]) -> str:
         """对超长字段做切片 + 语义检索，返回最相关片段。"""
+        retriever = None
         try:
             from src.rag import MemoryRetriever
             retriever = MemoryRetriever(persist_dir=str(self.path.parent / ".rag_store"))
@@ -109,6 +110,10 @@ class ProjectMemory:
                 return "【知识片段（RAG 检索）】\n" + "\n\n".join(hits)
         except Exception:
             pass
+        finally:
+            # 不关会一直持有 milvus.db 句柄，Windows 下下次索引可能直接打不开
+            if retriever is not None:
+                retriever.close()
         # 检索失败则退回截断，保证不崩
         return "\n\n".join(
             f"【{title}】\n{_clip(value)}" for title, value in long_docs.items()

@@ -31,8 +31,17 @@ async def ask_cli(prompt, kind):
 async def main():
     ap = argparse.ArgumentParser(description="本地群聊式 AI 软件团队")
     ap.add_argument("requirement", nargs="+", help="原始项目需求")
+    ap.add_argument("--resume", action="store_true",
+                    help="断点续跑：复用同一需求的最近一次检查点，已完成阶段跳过")
+    ap.add_argument("--mode", choices=["pipeline", "auto"], default="pipeline",
+                    help="pipeline=直接标准流程；auto=先判断走标准流程还是群聊协作")
     args = ap.parse_args()
-    await run_pipeline(" ".join(args.requirement), on_event, ask_cli)
+    requirement = " ".join(args.requirement)
+    if args.mode == "auto":
+        from src.pipeline import run_auto
+        await run_auto(requirement, on_event, ask_cli, resume=args.resume)
+    else:
+        await run_pipeline(requirement, on_event, ask_cli, resume=args.resume)
 
 
 if __name__ == "__main__":

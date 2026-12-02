@@ -78,11 +78,13 @@ flowchart TD
 
 ## 现在还不能做什么 / 已知问题
 
-- **不是沙箱**：本机 `subprocess` + 命令白名单 + Git 快照，别在不可信环境跑
+- **不是沙箱**：本机 `subprocess` + 命令白名单 + 危险参数拦截 + 路径约束 + Git 快照，能挡住常见误操作与提示词注入式越界（`write_file("C:\\...")`、`python -c ...`、`git clean` 都会被拒），但**不是安全隔离**，别在不可信环境跑
+- **执行前快照**：每条命令前用 `git stash create` 打 tag（`snapshot/<时间戳>`，保留最近 30 个），不写进当前分支历史；误解后可 `git restore --source=snapshot/<ts> .` 回滚
 - **项目类型判断**：优先读架构里的结构化声明，声明缺失才用关键词启发式兜底（会提示低置信度）
+- **评审/QA 有回退**：评审不通过会带反馈回注修改（最多 2 轮），QA 失败最多修 1 轮；超限则以 `review_rejected` / `qa_failed` 结束并提示人工复核
 - **UI 比较朴素**：还没做安装包、代码签名、自动更新
 - **模型覆盖有限**：目前主要用 DeepSeek / Kimi 的 OpenAI 兼容接口，其他模型没充分测
-- **测试脚本不保留**：QA 完成后会自动删除 `tests/`、`qa/` 和根目录测试文件
+- **测试清理**：Agent 在**它生成的项目**里跑完 QA 会删掉该项目的 `tests/`、`qa/`；本项目自身的 `tests/` 是单测，不会被删
 
 ## 快速开始
 
@@ -198,16 +200,59 @@ roles:
 │   ├── rag.py              # 切片 + embedding + Milvus 向量检索
 │   ├── projects.py         # 多项目 / 工作目录
 │   ├── usage.py            # Token 统计
+│   ├── runlog.py           # 运行日志（JSONL）+ 阶段检查点 + 汇总表
 │   ├── models.py           # 模型客户端工厂
 │   └── tools/code_exec.py  # 命令 / 文件工具
 ├── config/
 │   ├── agents.yaml         # 6 角色提示词
 │   └── models.example.yaml # 模型配置模板
+├── evals/                  # 固定任务集 + 评测运行器（tasks.json / run_evals.py）
+├── logs/runs/              # 运行日志与检查点（不入库）
+├── tests/                  # pytest 单测（白名单 / 路径 / 结论解析 / 防循环 / 日志）
 ├── AGENTS.md               # 工程规约（可判定硬规则）
 ├── workspace/              # 运行时产出（不入库）
 ├── build_exe.bat           # 一键打包（自动备份/恢复）
 └── scripts/build_exe.py
 ```
+
+## 运行日志与续跑
+
+每次运行都会在 `logs/runs/` 留两样东西：
+
+- `<run_id>.jsonl`：完整事件流（阶段、模型输出、工具调用、工具结果、usage、错误），最后一行是 `summary`（成功与否、失败分类、耗时、token）。崩溃只会丢最后一行。
+- `<run_id>.ckpt.json`：阶段级检查点，含当时的项目记忆快照。每完成一个阶段写一次。
+
+断点续跑只复用「同一需求 + 没有 summary」的最新检查点：
+
+```bash
+python main.py --resume "之前那条需求原文"
+```
+
+> 续跑跳过的是已有产出的阶段（PRD / 架构 / 开发 / 评审通过 / QA 通过）。评审没通过、QA 没通过的阶段不会被跳过——那正是需要重跑的部分。
+
+## 效果基线与评测
+
+这个项目里所有"效果"描述都应该能复现。`evals/` 是一套固定任务集（10 条，覆盖纯后端 / 纯前端 / 前后端分离），同一份输入重复 N 次，只报四个数：**收敛率、平均耗时、平均 token、产物是否真的落盘**。
+
+```bash
+python evals/run_evals.py --fake          # 不烧 API，验证评测链路与报告渲染
+python evals/run_evals.py --limit 2 -r 1  # 真跑前 2 条，各 1 次（约几毛钱）
+python evals/run_evals.py                 # 全量 10 条 × 3 次
+python evals/run_evals.py --render evals/results/xxx.jsonl  # 只重算报告
+```
+
+每条任务在独立临时根目录（`AI_TEAM_HOME`）里跑，跑完删除，不污染默认项目的 workspace / memory / usage。结果写到 `evals/results/<时间戳>-<mode>.jsonl|.md`。
+
+改评测口径（任务、校验规则、统计方式）时同步改 `evals/tasks.json` 与 `evals/report.py`，并跑 `tests/test_eval_report.py`——口径变了却不改测试，数字就又会变成"一次性观察"。
+
+## 开发与测试
+
+```bash
+python -m pytest tests -q      # 63 个用例：命令白名单、路径越界、输出上限、结论解析、防循环窗口、记忆降级、运行日志与检查点、评测口径
+python -m compileall -q src app main.py evals
+```
+
+改动 `src/` 之后这两条都要绿。新增「可判定」的逻辑（白名单、结论解析、上限、终止条件）时同步补测试——这几处正是最容易写着写着就偏离文档的地方。
 
 ## License
 

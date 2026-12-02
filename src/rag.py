@@ -59,6 +59,28 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb)
 
 
+_EMBEDDER = None
+_EMBEDDER_LOADED = False
+
+
+def _get_embedder():
+    """fastembed 模型只加载一次。
+
+    onnx 初始化是秒级开销；每次 context_for 都重新构造 MemoryRetriever 的话，
+    一条流水线要白等好几轮，所以做成进程级单例。
+    """
+    global _EMBEDDER, _EMBEDDER_LOADED
+    if _EMBEDDER_LOADED:
+        return _EMBEDDER
+    _EMBEDDER_LOADED = True
+    try:
+        from fastembed import TextEmbedding
+        _EMBEDDER = TextEmbedding("BAAI/bge-small-zh-v1.5")
+    except Exception:
+        _EMBEDDER = None
+    return _EMBEDDER
+
+
 class MemoryRetriever:
     def __init__(self, persist_dir: str | None = None):
         self._chunks: list[tuple[str, str]] = []   # (source, text)
@@ -81,12 +103,17 @@ class MemoryRetriever:
     def _try_load_embedder(self):
         if self._embedder is not None:
             return self._embedder
-        try:
-            from fastembed import TextEmbedding
-            self._embedder = TextEmbedding("BAAI/bge-small-zh-v1.5")
-        except Exception:
-            self._embedder = None
+        self._embedder = _get_embedder()
         return self._embedder
+
+    def close(self):
+        """释放 Milvus 客户端（Windows 上不关会锁住 milvus.db，下次索引直接失败）。"""
+        client, self._milvus_client = self._milvus_client, None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
 
     def _build_vocab(self, texts: list[str]) -> None:
         df: Counter = Counter()
@@ -155,6 +182,7 @@ class MemoryRetriever:
 
     def _store_to_milvus(self, embeddings: list[list[float]]) -> bool:
         """把切片 + 向量写入 Milvus Lite（本地嵌入式，文件持久化）。"""
+        client = None
         try:
             from pymilvus import MilvusClient
             dim = len(embeddings[0])
@@ -180,6 +208,11 @@ class MemoryRetriever:
             self._milvus_client = client
             return True
         except Exception:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
             return False
 
     # ---------- 检索 ----------

@@ -1,0 +1,81 @@
+# 代码评审意见（todo-cli 后端交付）
+
+**评审结论：需要修改（不通过）**
+
+产品代码质量整体较高：分层清晰（cli / storage 职责分明）、无第三方依赖、原子写入实现正确、退出码映射与架构契约逐条对齐、无幻觉代码与空实现。但存在 **1 项必须修改的契约偏离** 和 **1 项必须修改的测试缺陷**，需退回开发 Agent 修正后复审。
+
+---
+
+## 一、必须修改
+
+### M1【契约偏离】`done` 幂等提示文案与架构契约不一致
+
+- **位置**：`todo/cli.py:cmd_done`
+- **现状**：`该待办已完成（#1：买牛奶）`
+- **架构契约**：`该待办已完成`
+- **问题**：架构文档「命令行接口契约」明确给出幂等提示为 `该待办已完成`。当前实现追加了 `（#id：content）`，属于**未经审批的输出格式变更**。虽然 `assertIn` 类测试能通过（子串匹配），但下游脚本/QA 若做精确匹配会失败，且违反「不得偏离已审批架构」的约束。
+- **修改建议**：改为精确输出 `该待办已完成`。若认为补充编号更友好，须**上报架构师 Agent** 走变更流程，不得由开发侧自行决定。
+- **连带**：`README.md` 第 4 节契约表同步修正（当前 README 已把偏离后的文案写成契约，属文档失真）。
+
+### M2【测试缺陷·假通过】`test_matches_architecture_sample_layout` 未真正校验架构样例
+
+- **位置**：`tests/test_alignment.py:test_matches_architecture_sample_layout`
+- **问题**：该用例声称「与架构样例逐列比对（编号 0、状态 6、时间 14、内容 35）」，但实际只校验了 `starts = (0, COL_ID, COL_ID+COL_STATUS)` 三个位置，**完全没有校验内容列起始列 35**，且期望值全部来自被测代码自身的常量（`cli.COL_ID` 等），属于**自证式断言**——常量写错时测试同样通过。这正是交付总结中「列粘连」缺陷当初未被测试拦截的根因。
+- **修改建议**：断言中硬编码架构样例的绝对列位 `(0, 6, 14, 35)`，并对内容列起始位置做显式校验，例如：
+  ```python
+  expected_starts = (0, 6, 14, 35)  # 架构样例硬编码，不引用 cli 常量
+  ```
+  同时校验 `display_width(prefix) == 35` 后 `rest` 以内容开头。
+
+### M3【测试缺陷·假通过】`test_columns_separated_by_space` 断言过弱
+
+- **位置**：`tests/test_alignment.py:test_columns_separated_by_space`
+- **问题**：`line.count("  ") >= 3` 无法证明「列间有分隔」。列粘连时（如 `编号状态`）只要时间列与内容列之间仍有双空格，计数仍可能 ≥3；且该断言对「粘连」这一已发生过的真实缺陷无防护力。
+- **修改建议**：改为按显示宽度切分后逐列断言 `rest` 不以非空格字符紧邻，或直接断言每列边界处存在空格（与 M2 合并为列位断言更佳）。
+
+---
+
+## 二、优化建议（不阻塞）
+
+| # | 位置 | 建议 |
+|---|------|------|
+| S1 | `cli.py:cmd_done` | `int(raw)` 接受 `"+1"`、`" 1 "`、`"1_0"`（Python 允许下划线分隔，`int("1_0")==10`）。建议用 `raw.isdigit()` 或正则 `^\d+$` 收紧，避免 `done 1_0` 被解析为 10 的意外行为。 |
+| S2 | `cli.py:main` | `except Exception` 兜底会吞掉 `SystemExit` 之外的编程错误并只打印消息，调试期建议加 `--debug` 或 `logging` 输出 traceback（当前 `# noqa: BLE001` 已注明，可接受）。 |
+| S3 | `cli.py:main` | `KeyboardInterrupt` 返回 `EXIT_UNEXPECTED(1)`。架构未定义中断退出码，建议上报架构师确认是否用 130（POSIX 惯例），当前不算偏离。 |
+| S4 | `storage.py:load` | 空文件判为损坏（退出码 3）属主动防御，**符合 Q4 精神**，但架构文档未明示。建议在 README 已说明的基础上，请架构师在契约表补一行「空文件 → 退出码 3」，避免 QA 判为缺陷。 |
+| S5 | `storage.py:save` | `os.replace` 后未对目录 `fsync`，断电场景下目录项可能未落盘。对单用户 CLI 可接受，无需修改，仅记录。 |
+| S6 | `storage.py:_validate` | 未校验 `version` 字段类型/取值。当前 `data.get("version", SCHEMA_VERSION)` 会原样透传任意值。建议校验为 int，为后续 schema 演进留出明确判断点。 |
+| S7 | `tests/test_todo.py` | `CLITestBase` 通过 monkey-patch `cli.default_data_path` 注入路径，可行但耦合实现细节。建议后续改为 `TodoStorage` 依赖注入或环境变量 `TODO_DATA_PATH`（需架构师批准）。 |
+| S8 | `pyproject.toml` | `[project.scripts] todo = "todo.cli:main"` 指向返回 int 的函数，setuptools 生成的 wrapper 会 `sys.exit(main())`，行为正确；但 `main` 未标注 `-> int` 的返回值在 `--help` 路径下由 `SystemExit` 抛出，已由 `_ArgumentParser.error` 处理，无问题。仅建议在 `main` docstring 注明「返回退出码」。 |
+
+---
+
+## 三、逐项核查结果（通过项）
+
+| 检查项 | 结果 | 说明 |
+|--------|------|------|
+| 幻觉代码 / 空实现 | ✅ | 无占位函数、无虚构 API；全部函数有实际实现 |
+| 退出码 0/1/2/3/4 | ✅ | 常量集中定义，`_ArgumentParser.error` 统一返回 2，损坏 3、IO 4、兜底 1 |
+| 原子写入 | ✅ | `mkstemp` 同目录 → `flush`+`fsync` → `os.replace`，`finally` 清理残留临时文件 |
+| 损坏不覆盖（Q4） | ✅ | 读路径抛 `DataCorruptedError`，写命令先 `load()` 再 `save()`，损坏时不会落盘 |
+| 编号从 1 递增（Q6） | ✅ | `next_id` 持久化，`_validate` 校验 `next_id > max(id)` |
+| 多参数拼接（Q2） | ✅ | `" ".join(args.content).strip()` |
+| 幂等 done（Q3） | ✅ 逻辑正确 / ⚠️ 文案见 M1 | `mark_done` 返回 `(todo, changed)` 三元语义清晰 |
+| F6/F7 未实现（Q5） | ✅ | 未越界实现 |
+| 安全 | ✅ | 无 `eval`/`exec`/`shell=True`/路径拼接注入；`subprocess` 仅测试脚本使用且为列表参数 |
+| 异常处理 | ✅ | 存储层异常分层（`StorageError` → `DataCorruptedError`/`FileIOError`），CLI 层统一映射 |
+| 命名规范 | ✅ | 常量大写、私有函数 `_` 前缀、类型注解齐全 |
+| 注释 | ✅ | 模块/函数 docstring 完整，关键决策有依据说明 |
+| 耦合度 | ✅ | cli 仅依赖 storage 的公开接口，无反向依赖 |
+| 编码 | ✅ | 显式 `encoding="utf-8"`，`ensure_ascii=False`，`newline="\n"` |
+| 测试隔离 | ✅ | 每用例独立 `TemporaryDirectory`，冒烟脚本隔离 `HOME`/`USERPROFILE` |
+| 性能 | ✅ | 千条数据 0.06s，远优于 1s 阈值；`perf_check.py` 直接构造数据避免进程开销，方法合理 |
+
+---
+
+## 四、待确认事项（需架构师 Agent 裁决）
+
+1. **M1 文案**：是否批准 `该待办已完成（#id：content）` 作为新契约？若不批准，开发侧按原契约改回。
+2. **S4 空文件语义**：请架构师在契约表补充「空文件 → 退出码 3」，使 QA 有明确判据。
+3. **S3 中断退出码**：`KeyboardInterrupt` 是否沿用 1，或改用 130。
+4. **并发写**：

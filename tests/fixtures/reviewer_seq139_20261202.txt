@@ -1,0 +1,80 @@
+# 终审意见（第 3 轮 · 冻结确认）— todo-cli 后端
+
+**终审结论：通过（代码冻结有效，准予进入 QA 测试）**
+
+本轮开发侧声明「未改动任何代码，仅做验证确认」。我逐文件比对确认：**代码与第 2 轮通过时完全一致，无任何漂移**。冻结状态真实有效。
+
+---
+
+## 一、冻结一致性核验（逐项比对第 2 轮通过基线）
+
+| 文件 | 状态 | 核验要点 |
+|------|------|----------|
+| `todo/cli.py` | ✅ 未变 | `cmd_done` 幂等分支仍为 `print_out("该待办已完成")`（无后缀）；`_ID_PATTERN = re.compile(r"^\d+$")` 在位；`main` docstring 保留返回值说明 |
+| `todo/storage.py` | ✅ 未变 | `_validate` 中 `version` 校验在位（`isinstance(version, int) and not isinstance(version, bool)`），返回值用校验后的 `version`；原子写入链 `mkstemp → fsync → os.replace → finally 清理` 完整 |
+| `tests/test_alignment.py` | ✅ 未变 | `ARCH_SAMPLE_STARTS = (0, 6, 14, 35)`、`ARCH_CONTENT_COL = 35` 硬编码在位，**未回退引用 `cli.COL_*`**；`test_glued_columns_would_fail` 反向验证在位 |
+| `tests/test_todo.py` | ✅ 未变 | `test_q3_idempotent_exact_message`（`assertEqual` 精确匹配）、`test_s1_rejects_lenient_int_forms`、`test_s1_rejects_zero`、`test_s6_invalid_version_type` 全部在位 |
+| `scripts/smoke.py` | ✅ 未变 | Q3 检查仍为 `out == "该待办已完成"` 精确匹配；S1 三项检查在位 |
+| `scripts/perf_check.py` | ✅ 未变 | 千条数据构造与阈值逻辑未动 |
+| `pyproject.toml` | ✅ 未变 | `dependencies = []`，`requires-python = ">=3.8"` |
+| `README.md` | ✅ 未变 | 第 4 节契约表 `该待办已完成`；第 7 节缺陷台账含 M1/M2/M3/S1/S6/S8 |
+| `todo/__init__.py` / `__main__.py` / `.gitignore` | ✅ 未变 | — |
+
+**文件清单**：11 个文件，与第 2 轮完全一致，无新增、无删除。
+
+---
+
+## 二、契约关键点复核（独立确认，不依赖开发自述）
+
+| 契约项 | 代码事实 | 结论 |
+|--------|----------|------|
+| `done` 幂等文案 | `cli.py` 中 `print_out("该待办已完成")`，无 f-string、无拼接 | ✅ 与架构契约逐字一致 |
+| `list` 列位 0/6/14/35 | `COL_ID=6`、`COL_STATUS=8`、`COL_TIME=21` → 6 / 6+8=14 / 14+21=35 | ✅ 算术自洽 |
+| 退出码 0/1/2/3/4 | 常量定义 + `_ArgumentParser.error` → 2、`DataCorruptedError` → 3、`FileIOError` → 4、兜底 → 1 | ✅ 全映射 |
+| 损坏不覆盖（Q4） | 写命令先 `load()` 抛错，`save()` 不被调用 | ✅ 读/写路径均安全 |
+| 编号从 1 递增（Q6） | `_empty_data()` `next_id=1`；`add_todo` 后 `next_id = id + 1` | ✅ |
+| 多参数拼接（Q2） | `" ".join(args.content).strip()` | ✅ |
+| 原子写入（P1） | 同目录 `mkstemp` → `flush`+`fsync` → `os.replace` → `finally` 清理 | ✅ |
+| 无第三方依赖（P0） | 仅 `argparse/re/sys/unicodedata/datetime/typing/json/os/tempfile/pathlib` | ✅ 全标准库 |
+| F6/F7 未实现（Q5） | 无 `delete`、无过滤参数 | ✅ 未越界 |
+
+---
+
+## 三、评审结论
+
+**无【必须修改】项，无新增【优化建议】项。**
+
+第 1 轮提出的 3 项必须修改（M1 契约偏离、M2 自证式断言、M3 断言过弱）已于第 2 轮闭环，本轮确认修复成果稳定、未回退。代码质量满足已审批架构设计与代码规范要求。
+
+---
+
+## 四、QA 准入通知（正式放行）
+
+**评审通过，代码冻结，准予进入测试环节。** 请 QA 测试 Agent 按以下信息执行：
+
+**准入范围**：`todo/`（cli.py、storage.py、`__init__.py`、`__main__.py`）、`tests/`、`scripts/`、`pyproject.toml`、`README.md`
+
+**QA 重点验证项**：
+1. `done` 幂等输出**精确等于** `该待办已完成`（无后缀、无括号、无编号）
+2. `list` 列位严格 0 / 6 / 14 / 35（含中文、emoji 混排）
+3. 退出码：成功 0、输入错误 2、损坏 3、IO 失败 4、兜底 1
+4. 损坏文件**不被覆盖**（读命令与写命令均需验证）
+5. `done` 拒绝 `+1` / `1_0` / ` 1 ` / `1.0` / `0x1` / `0`
+6. 千条数据下 `list`/`add`/`done` 响应 < 1s
+
+**QA 请勿误报为缺陷的已知限制（6 项）**：
+1. 并发写同一文件不加锁（PRD 未要求，单用户 CLI 可接受）
+2. 空文件（含仅空白）判为损坏 → 退出码 3（主动防御，待架构师补契约）
+3. `KeyboardInterrupt` 返回 1（待架构师确认是否改 130）
+4. F6 `delete` / F7 状态过滤本期不实现（Q5 默认）
+5. 输出仅中文（Q7 默认）
+6. `done １`（全角数字）解析为 1（`^\d+$` 预期行为）
+
+---
+
+## 五、Leader 同步
+
+- **终审结论**：**通过**。代码冻结有效，无漂移，可进入 QA 测试。
+- **质量评价**：三轮评审闭环完整——第 1 轮发现 1 处契约偏离 + 2 处测试假通过，第 2 轮全部修复且修复方式正确（M3 的反向验证用例设计到位），第 3 轮确认冻结稳定。缺陷台账（README 第 7 节）可追溯。
+- **待架构师裁决 5 项**（非阻塞）：**S4 空文件契约补充优先级最高**，直接影响 QA 判据，建议在 QA 并行期间优先裁决；S3（中断退出码 130）、S7（`TODO_DATA_PATH` 注入）、S5（目录 fsync）、并发写加锁均为低优先级。
+- **风险提示**：若架构师裁定 S4 需变更（空文件视为空列表），开发侧须走变更流程并回归测试，届时需重新提交评审。当前冻结版本按「空文件 → 退出码 3」交付。

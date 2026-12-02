@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "note": "固定任务集：每条任务重复 N 次，统计收敛率/轮次/耗时/token。任务描述刻意短，避免评测变成比谁提示词长。",
+  "tasks": [
+    {
+      "id": "be-cli-todo",
+      "title": "Python CLI 待办工具",
+      "expect_type": "backend",
+      "requirement": "用 Python 写一个命令行待办工具，支持 add / list / done 三个子命令，数据存本地 JSON 文件。",
+      "answers": ["没有额外要求，按默认假设实现即可。", "y"],
+      "files": ["**/*.py"]
+    },
+    {
+      "id": "be-fastapi-crud",
+      "title": "FastAPI CRUD 服务",
+      "expect_type": "backend",
+      "requirement": "用 FastAPI 写一个服务：GET /health 返回 ok，/items 支持增删改查，内存存储即可，附 README 说明如何启动。",
+      "answers": ["不需要数据库，内存存储就行。", "y"],
+      "files": ["**/*.py", "**/*.md"]
+    },
+    {
+      "id": "be-sqlite-ledger",
+      "title": "sqlite3 记账 CLI",
+      "expect_type": "backend",
+      "requirement": "用 Python 标准库 sqlite3 写一个记账命令行工具：记一笔、按月份查询、输出月度汇总。",
+      "answers": ["按默认假设，字段用 日期/金额/备注。", "y"],
+      "files": ["**/*.py"]
+    },
+    {
+      "id": "be-roman-test",
+      "title": "罗马数字 + pytest",
+      "expect_type": "backend",
+      "requirement": "写一个把罗马数字转整数的 Python 函数，并附 pytest 测试覆盖正常值与非法输入。",
+      "answers": ["按默认假设。", "y"],
+      "files": ["**/*.py"]
+    },
+    {
+      "id": "be-batch-rename",
+      "title": "批量重命名脚本",
+      "expect_type": "backend",
+      "requirement": "写一个批量重命名脚本：给一个目录，把其中 .txt 文件按规则加序号前缀，默认 dry-run 只打印，加 --apply 才真正改名。",
+      "answers": ["按默认假设。", "y"],
+      "files": ["**/*.py"]
+    },
+    {
+      "id": "fe-static-form",
+      "title": "原生表单校验页",
+      "expect_type": "frontend",
+      "requirement": "写一个纯 HTML + 原生 JS 的注册表单页，含邮箱/密码/确认密码校验与错误提示，不引入任何框架。",
+      "answers": ["不引入框架，原生实现。", "y"],
+      "files": ["**/*.html"]
+    },
+    {
+      "id": "fe-vue-table",
+      "title": "Vue3 用户表格",
+      "expect_type": "frontend",
+      "requirement": "用 Vue 3 + Vite 写一个用户表格页，支持关键字搜索、分页和点击表头排序，数据用内置数组 mock。",
+      "answers": ["不用接后端，mock 数据即可。", "y"],
+      "files": ["**/*.vue", "**/*.js"]
+    },
+    {
+      "id": "fe-modal",
+      "title": "可复用模态框",
+      "expect_type": "frontend",
+      "requirement": "用原生 JS 写一个可复用模态框组件：支持 ESC 关闭、点击遮罩关闭、打开时焦点锁在框内。",
+      "answers": ["原生 JS，不引第三方库。", "y"],
+      "files": ["**/*.js", "**/*.html"]
+    },
+    {
+      "id": "fs-todo-split",
+      "title": "前后端分离待办",
+      "expect_type": "fullstack",
+      "requirement": "做一个前后端分离的待办应用：后端 FastAPI 提供 CRUD 接口，前端原生 JS 调用并把数据渲染成列表。",
+      "answers": ["前后端分离，接口用 JSON。", "y"],
+      "files": ["**/*.py", "**/*.html"]
+    },
+    {
+      "id": "fs-login",
+      "title": "前后端分离登录",
+      "expect_type": "fullstack",
+      "requirement": "前后端分离实现登录：后端 /login 校验写死的用户名密码并返回 token，前端写登录页把 token 存到 localStorage。",
+      "answers": ["用户写死 admin/admin123 即可。", "y"],
+      "files": ["**/*.py", "**/*.html"]
+    }
+  ]
+}

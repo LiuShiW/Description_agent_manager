@@ -1,0 +1,92 @@
+# 复审意见（第 2 轮）— todo-cli 后端
+
+**复审结论：通过（准予进入 QA 测试）**
+
+上一轮 3 项【必须修改】已全部修复且修复方式正确，未引入回归，未触碰已审批架构。产品代码与测试代码质量达标。
+
+---
+
+## 一、上轮问题复核
+
+| 编号 | 问题 | 复核结果 | 证据 |
+|------|------|----------|------|
+| **M1** | `done` 幂等文案偏离契约 | ✅ **已修复** | `cli.py:cmd_done` 现为 `print_out("该待办已完成")`，与架构契约逐字一致；新增 `test_q3_idempotent_exact_message` 用 `assertEqual(out.strip(), "该待办已完成")` 精确断言；`smoke.py` 同步改为 `out == "该待办已完成"` 精确匹配；README 第 4 节契约表已改回并加 M1 说明 |
+| **M2** | 自证式断言，未校验内容列 35 | ✅ **已修复** | `test_alignment.py` 顶部硬编码 `ARCH_SAMPLE_STARTS = (0, 6, 14, 35)`、`ARCH_CONTENT_COL = 35`，**不再引用 `cli.COL_*`**；显式断言 `display_width(prefix) == 35` 且 `rest.startswith(todo["content"])`。常量写错时该测试必失败，防护力成立 |
+| **M3** | `count("  ") >= 3` 断言过弱 | ✅ **已修复** | 改为逐列边界双向断言：`prefix.endswith(" ")`（拦截粘连）+ `not rest.startswith(" ")`（拦截列宽过大）；新增 `test_glued_columns_would_fail` 反向验证——构造旧缺陷样本并断言检测逻辑确实报错，证明测试非空转 |
+
+**M3 反向验证用例评价**：`test_glued_columns_would_fail` 是本轮亮点。它先 `assertIn("编号状态", glued)` 确认样本确实粘连，再断言 `prefix.endswith(" ")` 为 False，形成「测试能抓住缺陷」的自证闭环。这比单纯加强正向断言更能防止回归。
+
+---
+
+## 二、顺带采纳项复核（S1 / S6 / S8）
+
+| 编号 | 复核结果 | 说明 |
+|------|----------|------|
+| **S1** | ✅ 正确 | `_ID_PATTERN = re.compile(r"^\d+$")`，`cmd_done` 先 `match` 再 `int()`。`"1_0"`、`"+1"`、`" 1 "`、`"1.0"`、`"0x1"` 均被拒；`todo_id < 1` 兜住 `"0"`。测试覆盖 5 种宽松形式 + `"0"`，且断言数据文件未被修改。**注意**：`^\d+$` 对 Unicode 数字（如全角 `"１"`）会匹配，`int("１")` 在 Python 中合法返回 1——行为可接受（仍解析为 1），不构成缺陷，仅记录。 |
+| **S6** | ✅ 正确 | `_validate` 中 `version` 校验置于 `todos` 之前，`isinstance(version, int) and not isinstance(version, bool)` 正确排除 `True`/`False`；返回值改用校验后的 `version` 变量，不再二次 `data.get`。`test_s6_invalid_version_type` 覆盖 `"v1"`。 |
+| **S8** | ✅ 正确 | `main` docstring 已注明返回退出码 0/1/2/3/4，并说明 `--help`/参数错误走 `SystemExit` 不经过返回值，与 `_ArgumentParser.error` 实现一致。 |
+
+---
+
+## 三、回归检查（确认修复未引入新问题）
+
+| 检查项 | 结果 |
+|--------|------|
+| 退出码 0/1/2/3/4 映射 | ✅ 未变 |
+| 原子写入（mkstemp → fsync → os.replace → finally 清理） | ✅ 未变 |
+| 损坏不覆盖（Q4） | ✅ 未变，`test_q4_corrupted_json` / `test_corrupted_on_write_command` 仍断言文件原文不变 |
+| 编号从 1 递增（Q6） | ✅ 未变 |
+| 多参数拼接（Q2） | ✅ 未变 |
+| 列位 0/6/14/35 | ✅ 未变，且现有硬编码断言守护 |
+| F6/F7 未实现（Q5） | ✅ 未越界 |
+| 无第三方依赖 | ✅ `pyproject.toml` `dependencies = []`，`re` 为标准库 |
+| 无幻觉代码 / 空实现 | ✅ 全部函数有实际实现 |
+| 安全 | ✅ 无 `eval`/`exec`/`shell=True`；`subprocess` 仅测试脚本且列表传参 |
+| 命名 / 注释 / 类型注解 | ✅ 常量集中、私有前缀规范、docstring 完整 |
+| 耦合度 | ✅ cli 单向依赖 storage 公开接口 |
+
+**测试数量核对**：`test_todo.py` 新增 `test_q3_idempotent_exact_message`、`test_s1_rejects_lenient_int_forms`、`test_s1_rejects_zero`、`test_s6_invalid_version_type` 共 4 项，`test_alignment.py` 新增 `test_glued_columns_would_fail` 1 项，与「38 项」自述一致；`smoke.py` 新增 S1 三项检查，与「22 项」一致。**数量自洽，无虚报。**
+
+---
+
+## 四、遗留事项（不阻塞，转架构师裁决）
+
+以下 5 项开发侧已明确「未自行决定、上报裁决」，评审**认可该处理方式**，不构成阻塞：
+
+1. **S4 空文件语义**：当前空文件 → 退出码 3。属主动防御，符合 Q4 精神，但架构契约表未明示。**建议架构师在契约表补一行**，否则 QA 可能按「空文件应视为空列表」判缺陷。
+2. **S3 中断退出码**：`KeyboardInterrupt` 返回 1。架构未定义，建议确认是否改 130。
+3. **S5 目录 fsync**：`os.replace` 后未 fsync 目录。单用户 CLI 可接受，仅记录。
+4. **S7 测试注入方式**：monkey-patch `cli.default_data_path` 耦合实现细节，建议后续改 `TODO_DATA_PATH` 环境变量（需架构师批准）。
+5. **并发写不加锁**：PRD 未要求，评审同意本期不加锁，记录为已知限制。
+
+---
+
+## 五、QA 准入通知
+
+**评审通过，准予进入测试环节。** 同步 QA 测试 Agent 以下信息：
+
+**准入范围**：`todo/`（cli.py、storage.py、`__init__.py`、`__main__.py`）、`tests/`、`scripts/`、`pyproject.toml`、`README.md`
+
+**QA 需重点验证（评审已确认但建议独立复核）**：
+- `done` 幂等输出**精确等于** `该待办已完成`（无后缀、无括号）
+- `list` 列位严格为 0 / 6 / 14 / 35（含中文与 emoji 内容混排）
+- 退出码：成功 0、输入错误 2、损坏 3、IO 失败 4、兜底 1
+- 损坏文件**不被覆盖**（读、写命令均需验证）
+- `done` 拒绝 `+1` / `1_0` / ` 1 ` / `1.0` / `0x1` / `0`
+
+**QA 请勿误报为缺陷的已知限制**：
+1. 并发写同一文件不加锁（PRD 未要求，单用户 CLI 可接受）
+2. 空文件（含仅空白）判为损坏 → 退出码 3（主动防御，待架构师补契约）
+3. `KeyboardInterrupt` 返回 1（待架构师确认是否改 130）
+4. F6 `delete` / F7 状态过滤**本期不实现**（Q5 默认）
+5. 输出仅中文（Q7 默认）
+6. `done １`（全角数字）会被解析为 1，属 `^\d+$` 的预期行为
+
+---
+
+## 六、Leader 同步
+
+- **本轮结论**：**通过**。上轮 3 项必须修改全部闭环，修复质量高（M3 的反向验证用例尤其到位），无回归。
+- **阻塞解除**：项目可进入 QA 测试，不影响排期。
+- **待架构师裁决 5 项**（S3/S4/S5/S7 + 并发写），均为非阻塞项，建议在 QA 测试并行期间裁决，其中 **S4（空文件契约补充）优先级最高**，直接影响 QA 判据。
+- **代码可追踪性**：README 第 7 节已建立「缺陷 → 来源 → 修复」完整台账（含评审编号 M1/M2/M3/S1/S6/S8），符合可追溯要求。

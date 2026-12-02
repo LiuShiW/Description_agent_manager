@@ -19,6 +19,10 @@ _remote_check/
 # Runtime workspace (generated projects)
 workspace/
 
+# 运行日志 / 检查点 / 评测明细（本地产物，不入库）
+logs/
+evals/results/
+
 # Internal personal notes
 方案.md
 目标.md

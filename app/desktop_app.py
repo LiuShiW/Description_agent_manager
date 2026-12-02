@@ -774,7 +774,8 @@ class MainWindow(QMainWindow):
         self.dm_running.add(role)
         hist = self._history_text()
         threading.Thread(target=self._dm_worker,
-                         args=(role, text, hist, self.event_q), daemon=True).start()
+                         args=(role, text, hist, self.event_q, self.stop_event),
+                         daemon=True).start()
         self._save_session()
         self._refresh()
 
@@ -807,12 +808,13 @@ class MainWindow(QMainWindow):
         finally:
             event_q.put(("done", "", ""))
 
-    def _dm_worker(self, role, instruction, history, event_q):
+    def _dm_worker(self, role, instruction, history, event_q, stop_event):
         def on_event(kind, source, text):
             event_q.put((kind, source, text))
 
         try:
-            asyncio.run(run_direct(role, instruction, history, on_event))
+            asyncio.run(run_direct(role, instruction, history, on_event,
+                                   stop_event=stop_event))
         except Exception as e:
             event_q.put(("error", "", f"{type(e).__name__}: {e}"))
         finally:
@@ -832,6 +834,7 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(800, self._reload_project_usage)
             elif kind == "dm_done":
                 self.dm_running.discard(ev[1])
+                self.stop_event.clear()
                 self._save_session()
                 self.project_usage = self._load_project_usage()
             elif kind == "usage":

@@ -6,6 +6,7 @@
 - session.json / usage.json 放在项目 root 下
 """
 import json
+import os
 import re
 from pathlib import Path
 
@@ -13,6 +14,20 @@ from .paths import app_root
 
 PROJECTS_ROOT = app_root() / "projects"
 REGISTRY = app_root() / "projects.json"
+
+ENV_HOME = "AI_TEAM_HOME"
+
+
+def _env_root() -> Path | None:
+    """AI_TEAM_HOME 指向一个隔离根目录（评测/CI 用）：不读 projects.json，只跑单项目。"""
+    raw = os.environ.get(ENV_HOME)
+    if not raw:
+        return None
+    return Path(raw).expanduser().resolve()
+
+
+def _env_item(root: Path) -> dict:
+    return {"name": "env", "root": str(root), "path": str(root / "workspace")}
 
 
 def _load() -> dict:
@@ -57,10 +72,16 @@ def ensure_default() -> dict:
 
 
 def list_projects() -> list:
+    root = _env_root()
+    if root:
+        return [_env_item(root)]
     return ensure_default()["items"]
 
 
 def current_project() -> dict:
+    root = _env_root()
+    if root:
+        return _env_item(root)
     data = ensure_default()
     name = data.get("current")
     for p in data["items"]:
@@ -70,6 +91,9 @@ def current_project() -> dict:
 
 
 def current_project_root() -> Path:
+    root = _env_root()
+    if root:
+        return root
     p = current_project()
     root = p.get("root")
     if root:
@@ -95,6 +119,8 @@ def current_usage_path() -> Path:
 
 
 def create_project(name: str) -> dict:
+    if _env_root():
+        raise ValueError(f"{ENV_HOME} 模式下不支持多项目")
     data = ensure_default()
     name = _sanitize(name)
     if any(p.get("name") == name for p in data["items"]):
@@ -110,6 +136,8 @@ def create_project(name: str) -> dict:
 
 
 def select_project(name: str) -> dict:
+    if _env_root():
+        raise ValueError(f"{ENV_HOME} 模式下不支持多项目")
     data = ensure_default()
     for p in data["items"]:
         if p.get("name") == name:
